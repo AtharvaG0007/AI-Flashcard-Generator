@@ -6,8 +6,14 @@ const optionalString = z.preprocess(
   z.string().optional(),
 );
 
+const defaultClientOrigins = [
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "https://ai-flashcard-generator-weld.vercel.app",
+].join(",");
+
 const envSchema = z.object({
-  CLIENT_ORIGIN: z.string().default("http://localhost:5173,http://127.0.0.1:5173"),
+  CLIENT_ORIGIN: z.string().default(defaultClientOrigins),
   FIREBASE_CLIENT_EMAIL: optionalString,
   FIREBASE_PRIVATE_KEY: optionalString,
   FIREBASE_PROJECT_ID: optionalString,

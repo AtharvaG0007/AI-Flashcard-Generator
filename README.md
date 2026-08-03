@@ -231,7 +231,7 @@ The root workspace installs dependencies for both:
 Create a `.env` file inside the **server** directory before running the application.
 
 ```env
-CLIENT_ORIGIN=http://localhost:5173
+CLIENT_ORIGIN=http://localhost:5173,http://127.0.0.1:5173,https://ai-flashcard-generator-weld.vercel.app
 
 FIREBASE_CLIENT_EMAIL=
 
