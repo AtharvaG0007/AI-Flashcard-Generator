@@ -1,14 +1,18 @@
 import cors from "cors";
 import express from "express";
-import * as helmet from "helmet";
+import type { RequestHandler } from "express";
+import { createRequire } from "node:module";
 import { env } from "./config/env.js";
 import { errorMiddleware } from "./middleware/error.middleware.js";
 import { apiRoutes } from "./routes/index.js";
 
+const requireModule = createRequire(import.meta.url);
+const helmet = requireModule("helmet") as () => RequestHandler;
+
 export function createApp() {
   const app = express();
 
-  app.use(helmet.default());
+  app.use(helmet());
   app.use(
     cors({
       credentials: true,
