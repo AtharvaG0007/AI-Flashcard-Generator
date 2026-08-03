@@ -1,7 +1,8 @@
-import * as pdfParseModule from "pdf-parse";
-import { createWorker } from "tesseract.js";
 import type { GenerateFlashcardsRequest } from "../types/flashcard.js";
 import { HttpError } from "../utils/http-error.js";
+
+const MIN_EXTRACTED_TEXT_LENGTH = 10;
+const WEBSITE_FETCH_TIMEOUT_MS = 10_000;
 
 function htmlToText(html: string) {
   return html
@@ -10,6 +11,20 @@ function htmlToText(html: string) {
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function normalizeExtractedText(value: string) {
+  return value
+    .replace(/\r/g, "\n")
+    .replace(/\u0000/g, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function assertReadableText(text: string, source: "PDF" | "image" | "website") {
+  if (text.length >= MIN_EXTRACTED_TEXT_LENGTH) return text;
+  throw new HttpError(`${source} source did not include enough readable text.`, 400);
 }
 
 function parseWebsiteUrl(value: string) {
@@ -32,33 +47,67 @@ async function extractWebsite(value: string) {
   let response: Response;
 
   try {
-    response = await fetch(url);
+    response = await fetch(url, { signal: AbortSignal.timeout(WEBSITE_FETCH_TIMEOUT_MS) });
   } catch {
     throw new HttpError("Unable to fetch website source. Check that the URL is reachable.", 400);
   }
 
   if (!response.ok) throw new HttpError("Unable to fetch website source", 400);
-  const text = htmlToText(await response.text());
-  if (text.length < 10) {
-    throw new HttpError("Website source did not include enough readable text.", 400);
-  }
-
-  return text;
+  return assertReadableText(htmlToText(await response.text()), "website");
 }
 
 async function extractPdf(file: Express.Multer.File) {
-  const pdfParse = pdfParseModule as unknown as {
-    (buffer: Buffer): Promise<{ text: string }>;
-  };
-  const parsed = await pdfParse(file.buffer);
-  return parsed.text;
+  if (file.mimetype !== "application/pdf" && !file.originalname.toLowerCase().endsWith(".pdf")) {
+    throw new HttpError("Upload a valid PDF file.", 400);
+  }
+
+  const { default: PDFParser } = await import("pdf2json");
+
+  return new Promise<string>((resolve, reject) => {
+    const parser = new PDFParser(null, true);
+    let settled = false;
+
+    const rejectOnce = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      reject(error instanceof HttpError ? error : new HttpError("Unable to read text from that PDF.", 400));
+    };
+
+    const resolveOnce = () => {
+      if (settled) return;
+      settled = true;
+      try {
+        resolve(assertReadableText(normalizeExtractedText(parser.getRawTextContent()), "PDF"));
+      } catch (error) {
+        reject(error);
+      }
+    };
+
+    parser.on("pdfParser_dataError", (errorData) => rejectOnce(errorData.parserError));
+    parser.on("pdfParser_dataReady", resolveOnce);
+
+    try {
+      parser.parseBuffer(file.buffer, 0);
+    } catch (error) {
+      rejectOnce(error);
+    }
+  });
 }
 
 async function extractImage(file: Express.Multer.File) {
+  if (!file.mimetype.startsWith("image/")) {
+    throw new HttpError("Upload a valid image file.", 400);
+  }
+
+  const { createWorker } = await import("tesseract.js");
   const worker = await createWorker("eng");
-  const result = await worker.recognize(file.buffer);
-  await worker.terminate();
-  return result.data.text;
+
+  try {
+    const result = await worker.recognize(file.buffer);
+    return assertReadableText(normalizeExtractedText(result.data.text), "image");
+  } finally {
+    await worker.terminate();
+  }
 }
 
 export async function extractSourceText(
